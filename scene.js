@@ -130,7 +130,7 @@ void main() {
     };
   }
   try { init(); } catch (error) { console.warn('WebGL scene unavailable',error); }
-  space.addEventListener('webglcontextlost',event=>{event.preventDefault();paintSpace=null;glResize=null;});
+  space.addEventListener('webglcontextlost',event=>{event.preventDefault();paintSpace=null;glResize=null;if(!fallbackArt.src)fallbackArt.src='terrain.jpg';if(!nebulaArt.src)nebulaArt.src='nebula.jpg';});
   space.addEventListener('webglcontextrestored',()=>{
     try { init(); glResize?.(); } catch (error) { console.warn('WebGL scene unavailable',error); }
   });
@@ -233,29 +233,80 @@ void main() {
   }
   const stationPalette=[[125,158,198],[99,120,168],[133,241,255],[218,167,255],[206,228,251]];
   const shipPalette=[[171,200,239],[83,109,153],[139,242,255],[216,188,255],[229,235,255]];
+  // Software projection keeps the spinning textured spheres when WebGL is unavailable.
+  const sphereSize=144;
+  const sphereRays=[];
+  for(let y=0;y<sphereSize;y++) for(let x=0;x<sphereSize;x++) {
+    const nx=(x+.5)/sphereSize*2-1, ny=1-(y+.5)/sphereSize*2;
+    const r2=nx*nx+ny*ny;
+    if(r2>=1) continue;
+    const nz=Math.sqrt(1-r2);
+    sphereRays.push({
+      offset:4*(y*sphereSize+x), yaw:Math.atan2(nx,nz)/(2*Math.PI), lat:.5-Math.asin(ny)/Math.PI,
+      light:.20+.95*Math.max(0,(-.72*nx+.59*ny+.56*nz)/1.09),
+      rim:Math.pow(1-nz,3)*.65, alpha:Math.min(255,(1-r2)*sphereSize*150)
+    });
+  }
+  const softwarePlanets=colors.map(()=>{
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=sphereSize;
+    const ctx=canvas.getContext('2d');
+    return {canvas,ctx,pixels:ctx.createImageData(sphereSize,sphereSize),rotation:Infinity};
+  });
+  let texturePixels;
+  const fallbackArt=new Image();
+  fallbackArt.onload=()=>{
+    const tile=document.createElement('canvas');
+    tile.width=tile.height=512;
+    const ctx=tile.getContext('2d');
+    ctx.drawImage(fallbackArt,0,0);
+    texturePixels=ctx.getImageData(0,0,512,512).data;
+    softwarePlanets.forEach(planet=>planet.rotation=Infinity);
+  };
+  if(!paintSpace) fallbackArt.src='terrain.jpg';
+  function softSphere(body,p,time) {
+    const q=project(p.x,p.y), texture=softwarePlanets[body.type];
+    const base=colors[body.type], rotation=Math.floor(time*5)/5*.22;
+    glow(q.x,q.y,body.r*1.52,'rgba('+base.map(value=>Math.round(value*255)).join(',')+',.64)');
+    if(texture.rotation!==rotation) {
+      const px=texture.pixels.data;
+      const tileX=body.type%2*256, tileY=Math.floor(body.type/2)*256;
+      for(const ray of sphereRays) {
+        const u=(ray.yaw+.5+rotation/(2*Math.PI))%1;
+        const col=Math.floor(tileX+7+u*241), row=Math.floor(tileY+7+ray.lat*241);
+        const rock=texturePixels?texturePixels[(row*512+col)*4]/255:.5;
+        const stripe=body.type===2 ? .53+.17*Math.sin(ray.lat*86+rock*2.7) : .59;
+        const light=ray.light*(stripe+rock*.39);
+        for(let c=0;c<3;c++) px[ray.offset+c]=Math.min(255,255*(base[c]*light+ray.rim*base[c]+rock*light*.21));
+        px[ray.offset+3]=ray.alpha;
+      }
+      texture.ctx.putImageData(texture.pixels,0,0);
+      texture.rotation=rotation;
+    }
+    context.drawImage(texture.canvas,q.x-body.r,q.y-body.r,body.r*2,body.r*2);
+  }
+  const nebulaArt=new Image();
+  if(!paintSpace) nebulaArt.src='nebula.jpg';
+  function softwareSpace(bodies,time) {
+    context.fillStyle='#080e20';
+    context.fillRect(0,0,900,height);
+    if(nebulaArt.naturalWidth) context.drawImage(nebulaArt,0,0,900,height);
+    for(let i=0;i<190;i++) {
+      const x=(i*149.47)%900, y=(i*i*31.971)%height;
+      const size=i%23===0?2:1;
+      const pulse=.40+Math.sin(time*1.5+i*2.4)*.24;
+      context.fillStyle='rgba(185,221,255,'+pulse+')';
+      context.fillRect(x,y,size,size);
+      if(size===2) glow(x+1,y+1,7,'#8dc6ff72');
+    }
+    for(const {body,p} of bodies) softSphere(body,p,time);
+  }
   function render(level,state,{now,index,route,trail,forecast,aim,mode}) {
     const time=reducedMotion.matches?0:now;
     const bodies=level.bodies.map(body=>({body,p:Physics.pos(body,state.t)}));
     context.clearRect(0,0,900,height);
     if (paintSpace) paintSpace(bodies,time,index);
-    else {
-      context.fillStyle='#0b1630';
-      context.fillRect(0,0,900,height);
-      for(let i=0;i<90;i++) {
-        context.fillStyle=i%4===0?'#b0c9ff':'#476386';
-        context.fillRect((i*149)%900,(i*i*31)%height,1.5,1.5);
-      }
-      for(const {body,p} of bodies) {
-        const q=project(p.x,p.y);
-        const g=context.createRadialGradient(q.x-body.r*.4,q.y-body.r*.4,2,q.x,q.y,body.r);
-        g.addColorStop(0,'rgb('+colors[body.type].map(v=>Math.round(v*255)).join(',')+')');
-        g.addColorStop(1,'#0e1e35');
-        context.fillStyle=g;
-        context.beginPath();
-        context.arc(q.x,q.y,body.r,0,Math.PI*2);
-        context.fill();
-      }
-    }
+    else softwareSpace(bodies,time);
     const station=Physics.target(level,state.t);
     const forecastColor=forecast?.win?'#8cffcf':'#a6d9fc';
     context.lineWidth=1.2;
@@ -266,6 +317,7 @@ void main() {
     if(level.targetOrbit) ring(...level.station,level.targetOrbit.orbit,'#8cf8cb9f',[2,5]);
     ring(station.x,station.y,level.capture??Physics.CAPTURE,'#a5f8ee8f',[3,5]);
     ring(station.x,station.y,29+Math.sin(time*2.5)*3,'#a5f8ee43');
+    ring(station.x,station.y,47+(time*16)%12,'#8aceff22');
     if (route) {
       polyline(route,forecastColor,2,[5,6],12);
       if(forecast?.win && level.targetOrbit) ring(forecast.x,forecast.y,10,'#8cffcf');
@@ -288,7 +340,7 @@ void main() {
       const flicker=.8+Math.sin(time*32)*.19;
       glow(craft.x-12*Math.cos(direction),craft.y-10*Math.sin(direction),17*flicker,'#52d7ffca');
     }
-    drawMesh(window.SignalModels?.ship,state,21,direction+Math.PI,shipPalette,4);
+    drawMesh(window.SignalModels?.ship,state,21,direction,shipPalette,4);
   }
   window.SignalScene={render,pointer};
 })();
