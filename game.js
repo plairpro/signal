@@ -13,19 +13,31 @@
   let lastTime, accumulator = 0, pointerId = null, pendingPrediction = false;
   const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
   const heading = (degrees) => degrees*Math.PI/180;
-  const log = Array(levels.length).fill(false);
-  try { JSON.parse(localStorage.getItem('signal:missions')||'[]').forEach((value,i)=> { if(i<log.length) log[i]=!!value; }); } catch {}
-  const nav = levels.map((item,i)=>{
+  const progressKey = 'signal:completed-missions';
+  const previousMissionIds = ['first-signal', 'two-bodies', 'intercept', 'triple', 'launch-window'];
+  const completed = new Set();
+  try {
+    const saved = localStorage.getItem(progressKey);
+    if (saved !== null) {
+      for (const id of JSON.parse(saved)) completed.add(id);
+    } else {
+      const previous = JSON.parse(localStorage.getItem('signal:missions') || '[]');
+      previousMissionIds.forEach((id, i) => { if (previous[i]) completed.add(id); });
+    }
+  } catch {}
+  const nav = levels.map((_,i)=>{
     const button=document.createElement('button');
     button.type='button';
-    button.setAttribute('aria-label','Миссия '+(i+1)+'. '+item.name);
     button.onclick=()=>load(i);
     $('nav').append(button);
     return button;
   });
   function navState() {
     nav.forEach((button,i)=>{
-      button.textContent=String(i+1)+(log[i]?' ✓':'');
+      const cleared = completed.has(levels[i].id);
+      button.textContent = String(i+1);
+      button.classList.toggle('cleared', cleared);
+      button.setAttribute('aria-label', 'Миссия '+(i+1)+'. '+levels[i].name+(cleared?' — пройдена':''));
       button.classList.toggle('active',i===index);
       if (i===index) button.setAttribute('aria-current','step');
       else button.removeAttribute('aria-current');
@@ -45,6 +57,7 @@
     $('overlay').hidden=true;
     $('levelno').textContent='Миссия '+(index+1)+' / '+levels.length;
     $('name').textContent=level.name;
+    $('goal').textContent=level.goal;
     $('topic').textContent=level.topic;
     $('science').textContent=level.text;
     $('formula').textContent=level.formula;
@@ -115,12 +128,14 @@
   function finish() {
     mode='done';
     if(state.win) {
-      log[index]=true;
-      try { localStorage.setItem('signal:missions',JSON.stringify(log)); } catch {}
+      completed.add(level.id);
+      try { localStorage.setItem(progressKey,JSON.stringify([...completed])); } catch {}
       navState();
     }
     $('overlayTitle').textContent=state.win?'Сигнал принят':state.hit;
-    $('overlayText').textContent=state.win?'Спутник в зоне связи со станцией.':'Уточните курс по пунктиру и попробуйте снова.';
+    $('overlayText').textContent = state.win
+      ? completed.size === levels.length ? 'Все десять миссий пройдены.' : 'Спутник в зоне связи со станцией.'
+      : 'Уточните курс по пунктиру и попробуйте снова.';
     const next=state.win&&index<levels.length-1;
     $('overlayNext').textContent=next?'Следующая миссия':'Заново';
     $('overlayNext').onclick=()=>load(next?index+1:index);
@@ -215,3 +230,4 @@
   load(0);
   requestAnimationFrame(loop);
 })();
+
