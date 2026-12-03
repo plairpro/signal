@@ -79,3 +79,6 @@ footer { padding: 15px 0 20px; }
   .actions { margin: 0; width: 100%; }
   .actions button { flex: 1; }
 }
+@media (min-width: 821px) {
+  .field { max-height: min(67vh, calc(100dvh - 310px)); min-height: 360px; }
+}
